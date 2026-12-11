@@ -11,6 +11,7 @@ from ilp_optimizer import ilp_optimizer
 from models import DelayInjection, ExtraVisitInput, SimulationRequest, Station, Visit
 from optimizer import greedy_optimizer
 from simulation_analytics import build_analytics_report, run_simulation
+from ai_assistant import AIAssistantError, _build_context, _get_client, _sanitize_recommendations
 
 
 class TrainVisionBackendTests(unittest.TestCase):
@@ -82,6 +83,41 @@ class TrainVisionBackendTests(unittest.TestCase):
         )
         with self.assertRaises(ValueError):
             run_simulation(req, self.visits, self.stations, {})
+
+    def test_ai_recommendations_sanitize_platform_bounds_and_hide_provider(self):
+        recs = [
+            {
+                "train_id": "T201",
+                "station_id": "SRC",
+                "recommended_platform": 3,
+                "suggestion": "Move to Platform 3",
+                "rationale": "Avoid conflict",
+                "priority_level": "high",
+            },
+            {
+                "train_id": "T202",
+                "station_id": "SRC",
+                "recommended_platform": 99,
+                "suggestion": "Invalid platform",
+                "rationale": "Out of bounds",
+                "priority_level": "low",
+            },
+        ]
+        cleaned = _sanitize_recommendations(recs, self.stations)
+        self.assertEqual(cleaned[0]["recommended_platform"], 3)
+        self.assertNotIn("recommended_platform", cleaned[1])
+
+        context = _build_context([], [], self.stations)
+        self.assertIn("SRC (Santragachi Junction: 4 platforms, 1-4)", context)
+
+        prev_key = os.environ.pop("GEMINI_API_KEY", None)
+        try:
+            with self.assertRaises(AIAssistantError) as ctx:
+                _get_client()
+            self.assertNotIn("gemini", str(ctx.exception).lower())
+        finally:
+            if prev_key is not None:
+                os.environ["GEMINI_API_KEY"] = prev_key
 
 
 if __name__ == "__main__":

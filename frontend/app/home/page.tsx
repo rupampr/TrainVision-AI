@@ -116,12 +116,7 @@ export default function ControlCenter() {
         }
     };
 
-    const handleOverrideSubmit = async (e: FormEvent) => {
-        e.preventDefault();
-        if (!overrideVisit) return;
-        const [trainId, stationId] = overrideVisit.split("|");
-        if (!trainId || !stationId) return;
-
+    const applyOverride = async (trainId: string, stationId: string, platform: number): Promise<boolean> => {
         try {
             const res = await fetchBackend(`/override?algorithm=${algorithm}`, {
                 method: "POST",
@@ -129,17 +124,29 @@ export default function ControlCenter() {
                 body: JSON.stringify({
                     train_id: trainId,
                     station_id: stationId,
-                    platform: parseInt(overridePlatform, 10),
+                    platform,
                 }),
             });
 
             if (res.ok) {
                 const data = await res.json();
                 applyScheduleResponse(data);
+                return true;
             }
+            return false;
         } catch (err) {
             console.error("Failed to apply override:", err);
+            return false;
         }
+    };
+
+    const handleOverrideSubmit = async (e: FormEvent) => {
+        e.preventDefault();
+        if (!overrideVisit) return;
+        const [trainId, stationId] = overrideVisit.split("|");
+        if (!trainId || !stationId) return;
+
+        await applyOverride(trainId, stationId, parseInt(overridePlatform, 10));
     };
 
     const handleDeleteOverride = async (trainId: string, stationId: string) => {
@@ -324,7 +331,13 @@ export default function ControlCenter() {
                 isOpen={isAIOpen}
                 onClose={() => setIsAIOpen(false)}
                 algorithm={algorithm}
-                onSelectTrain={(trainId, stationId) => setOverrideVisit(`${trainId}|${stationId}`)}
+                onSelectTrain={(trainId, stationId, platform) => {
+                    setOverrideVisit(`${trainId}|${stationId}`);
+                    if (platform !== undefined) {
+                        setOverridePlatform(String(platform));
+                    }
+                }}
+                onApplyOverride={applyOverride}
                 initialQuery={aiInitialQuery}
             />
 

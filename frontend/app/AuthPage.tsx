@@ -67,7 +67,7 @@ const features = [
         icon: '↗',
         title: 'Simulation & AI insights',
         description:
-            'Test What-If disruptions and query Gemini AI for conflict resolutions.',
+            'Test What-If disruptions and query TrainVision AI for conflict resolutions.',
     },
 ];
 

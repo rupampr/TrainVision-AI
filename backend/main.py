@@ -321,7 +321,7 @@ def reset_overrides(algorithm: str = "greedy", db: Session = Depends(get_db)):
 
 @app.get("/ai/status")
 def ai_status():
-    return {"configured": is_configured(), "model": get_model()}
+    return {"configured": is_configured(), "model": "TrainVision AI"}
 
 
 class AIQueryRequest(BaseModel):
@@ -342,7 +342,7 @@ def ai_analyze_schedule(
     overrides = load_overrides_dict(db)
     resp = _compute_schedule(algorithm, visits, overrides)
     try:
-        answer = answer_query(q, resp.schedule, resp.conflicts)
+        answer = answer_query(q, resp.schedule, resp.conflicts, STATIONS)
     except AIAssistantError as e:
         raise HTTPException(status_code=503, detail=str(e))
     return {"query": q, "answer": answer}
@@ -354,7 +354,7 @@ def get_recommendations(algorithm: str = "greedy", db: Session = Depends(get_db)
     overrides = load_overrides_dict(db)
     resp = _compute_schedule(algorithm, visits, overrides)
     try:
-        recs = generate_recommendations(resp.schedule, resp.conflicts)
+        recs = generate_recommendations(resp.schedule, resp.conflicts, STATIONS)
     except AIAssistantError as e:
         raise HTTPException(status_code=503, detail=str(e))
     return {"recommendations": recs}

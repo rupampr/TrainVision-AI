@@ -8,7 +8,7 @@ A railway platform-scheduling, live-telemetry, analytics, and disruption-simulat
 
 ```
 ┌───────────────────────────┐      REST / WS       ┌──────────────────────────┐      SQL      ┌──────────────────┐
-│         Frontend          │◄────────────────────►│         Backend          │◄────────────►│    PostgreSQL    │
+│         Frontend          │◄────────────────────►│         Backend          │◄────────────►│      SQLite      │
 │  Next.js 16 + React 19    │                      │        (FastAPI)         │              │ overrides +      │
 │  Google OAuth + Resend    │                      │  Greedy & ILP optimizers │              │ audit_log        │
 └───────────────────────────┘                      │  Analytics & Simulator   │              └──────────────────┘
@@ -34,7 +34,7 @@ A railway platform-scheduling, live-telemetry, analytics, and disruption-simulat
 4. **What-If Disruption Simulator (`SimulationView.tsx`)** — Non-destructive sandbox to test platform maintenance closures (`blocked_platforms`), incoming train delay injections, and extra/emergency train insertions with quick presets, Greedy vs. ILP disruption comparison, and an **Impacted Trains Diff Table**.
 
 ### Controller Tools & AI
-- **Manual Overrides & Audit Trail (`ControlPanel.tsx`, `AuditLogModal.tsx`)** — Apply platform overrides, clear individual overrides (`DELETE /override/{train_id}/{station_id}`), reset all overrides (`POST /reset`), and inspect the persistent PostgreSQL audit log (`GET /log`).
+- **Manual Overrides & Audit Trail (`ControlPanel.tsx`, `AuditLogModal.tsx`)** — Apply platform overrides, clear individual overrides (`DELETE /override/{train_id}/{station_id}`), reset all overrides (`POST /reset`), and inspect the persistent SQLite audit log (`GET /log`).
 - **Algorithm-Aware Gemini AI Copilot (`AIAssistant.tsx`)** — Free-text Operations Chat and structured Smart Recommendations backed by Google Gemini, synchronized with the active optimizer (`greedy` or `ilp`).
 - **Live Data Source Indicator (`TopNav.tsx`)** — Displays `RailRadar Live` vs. `Static Fallback` status (`GET /data-source`) with a manual refresh trigger (`POST /trains/refresh`).
 
@@ -46,7 +46,7 @@ A railway platform-scheduling, live-telemetry, analytics, and disruption-simulat
 | ILP optimal scheduler (PuLP CBC) | Done | `backend/ilp_optimizer.py` |
 | Conflict detection & resolution log | Done | `backend/optimizer.py`, `backend/ilp_optimizer.py` |
 | Live train data + static fallback (`trains.json`) | Done | `backend/railradar_client.py`, `backend/data/trains.json` |
-| PostgreSQL persistence & audit log | Done | `backend/database.py`, `backend/db_models.py` |
+| SQLite persistence & audit log | Done | `backend/database.py`, `backend/db_models.py` |
 | Manual overrides (apply, clear single, reset all) | Done | `backend/main.py`, `ControlPanel.tsx` |
 | Persistent Audit Log drawer UI | Done | `AuditLogModal.tsx` |
 | Live Data Source status & manual refresh | Done | `TopNav.tsx`, `home/page.tsx` |
@@ -62,7 +62,6 @@ A railway platform-scheduling, live-telemetry, analytics, and disruption-simulat
 
 ```
 Trainvision-AI/
-├── docker-compose.yml              # Local PostgreSQL 16 container (port 5433)
 ├── backend/
 │   ├── main.py                     # FastAPI REST & WebSocket server
 │   ├── models.py                   # Pydantic schemas (schedule, analytics, simulation)
@@ -106,20 +105,15 @@ Trainvision-AI/
 
 ## 5. Setup, Running & Testing Locally
 
-**1. Start PostgreSQL:**
-```bash
-docker compose up -d
-```
-
-**2. Configure & run the backend:**
+**1. Configure & run the backend (uses SQLite automatically at `backend/trainvision.db`):**
 ```bash
 cd backend
 pip install -r requirements.txt
-# Set RAILRADAR_API_KEY, GEMINI_API_KEY, DATABASE_URL in backend/.env
+# Optional: set RAILRADAR_API_KEY, GEMINI_API_KEY, DATABASE_URL in backend/.env
 python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-**3. Configure & run the frontend:**
+**2. Configure & run the frontend:**
 ```bash
 cd frontend
 npm install
@@ -129,7 +123,7 @@ npm run dev
 # npm.cmd run dev
 ```
 
-**4. Run backend tests:**
+**3. Run backend tests:**
 ```bash
 python -m unittest backend/tests/test_features.py -v
 ```

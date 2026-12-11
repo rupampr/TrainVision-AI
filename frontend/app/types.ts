@@ -36,6 +36,7 @@ export interface Conflict {
 export interface AIRecommendation {
   train_id: string;
   station_id: string;
+  recommended_platform?: number | null;
   suggestion: string;
   rationale: string;
   priority_level: "low" | "medium" | "high";

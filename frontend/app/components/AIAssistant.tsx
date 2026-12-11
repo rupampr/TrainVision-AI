@@ -8,7 +8,8 @@ interface Props {
   onClose: () => void;
   apiUrl?: string;
   algorithm?: "greedy" | "ilp";
-  onSelectTrain?: (trainId: string, stationId: string) => void;
+  onSelectTrain?: (trainId: string, stationId: string, platform?: number) => void;
+  onApplyOverride?: (trainId: string, stationId: string, platform: number) => Promise<boolean>;
   initialQuery?: string;
 }
 
@@ -18,6 +19,7 @@ export default function AIAssistant({
   apiUrl = "http://127.0.0.1:8000",
   algorithm = "greedy",
   onSelectTrain,
+  onApplyOverride,
   initialQuery,
 }: Props) {
   const [activeTab, setActiveTab] = useState<"recommendations" | "chat">("recommendations");
@@ -27,13 +29,15 @@ export default function AIAssistant({
   const [recommendations, setRecommendations] = useState<AIRecommendation[]>([]);
   const [loadingRecs, setLoadingRecs] = useState<boolean>(false);
   const [recsError, setRecsError] = useState<string | null>(null);
+  const [applyingKey, setApplyingKey] = useState<string | null>(null);
+  const [appliedKeys, setAppliedKeys] = useState<Record<string, boolean>>({});
 
   // Chat state
   const [messages, setMessages] = useState<AIChatMessage[]>([
     {
       id: "welcome",
       sender: "assistant",
-      text: "Hello, Controller. I am TrainVision AI Copilot powered by Google Gemini. Ask me anything about current platform congestion, train delays, or conflict resolutions across Howrah, Santragachi, and Kharagpur.",
+      text: "Hello, Controller. I am TrainVision AI Copilot. Ask me anything about current platform congestion, train delays, or conflict resolutions across Howrah, Santragachi, and Kharagpur.",
       timestamp: "Ready",
     },
   ]);
@@ -98,11 +102,28 @@ export default function AIAssistant({
       }
       const data = await res.json();
       setRecommendations(data.recommendations || []);
+      setAppliedKeys({});
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
       setRecsError(msg);
     } finally {
       setLoadingRecs(false);
+    }
+  };
+
+  const handleApplyRecommendation = async (rec: AIRecommendation) => {
+    if (!onApplyOverride || rec.recommended_platform == null) return;
+    const key = `${rec.train_id}|${rec.station_id}|${rec.recommended_platform}`;
+    setApplyingKey(key);
+    setRecsError(null);
+    const ok = await onApplyOverride(rec.train_id, rec.station_id, rec.recommended_platform);
+    setApplyingKey(null);
+    if (ok) {
+      setAppliedKeys((prev) => ({ ...prev, [key]: true }));
+    } else {
+      setRecsError(
+        `Could not apply Platform ${rec.recommended_platform} override for ${rec.train_id} @ ${rec.station_id}.`
+      );
     }
   };
 
@@ -183,7 +204,7 @@ export default function AIAssistant({
       const errorMsg: AIChatMessage = {
         id: `err-${msgCounterRef.current}`,
         sender: "assistant",
-        text: `⚠️ Analysis failed: ${msg}. If Gemini API is unconfigured, please set GEMINI_API_KEY in backend/.env.`,
+        text: `⚠️ Analysis failed: ${msg}. Please verify that the AI service is configured in backend/.env.`,
         timestamp: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
       };
       setMessages((prev) => [...prev, errorMsg]);
@@ -255,7 +276,7 @@ export default function AIAssistant({
                 {aiStatus?.configured ? (
                   <span className="inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[10px] font-mono font-medium bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    Gemini Active
+                    AI Active
                   </span>
                 ) : (
                   <span className="inline-flex items-center gap-1 px-2 py-0.2 rounded-full text-[10px] font-mono font-medium bg-amber/10 border border-amber/20 text-amber">
@@ -264,7 +285,7 @@ export default function AIAssistant({
                 )}
               </div>
               <p className="text-[11px] text-dim font-mono">
-                Model: {aiStatus?.model || "gemini-2.5-flash"}
+                Operations Intelligence Engine
               </p>
             </div>
           </div>
@@ -354,14 +375,11 @@ export default function AIAssistant({
                       <line x1="12" y1="8" x2="12" y2="12" />
                       <line x1="12" y1="16" x2="12.01" y2="16" />
                     </svg>
-                    Gemini API Key Required
+                    AI API Key Required
                   </div>
                   <p className="text-secondary leading-relaxed">
-                    To activate live Gemini 2.5 Flash recommendations and chatbot Q&amp;A, add your key to <code className="text-primary bg-deep px-1 py-0.5 rounded font-mono text-[11px]">backend/.env</code>:
+                    To activate live AI recommendations and chatbot Q&amp;A, configure your AI API key in <code className="text-primary bg-deep px-1 py-0.5 rounded font-mono text-[11px]">backend/.env</code>.
                   </p>
-                  <div className="p-2 rounded bg-deep/80 font-mono text-[11px] text-cyan select-all">
-                    GEMINI_API_KEY=your_key_here
-                  </div>
                 </div>
               )}
 
@@ -374,58 +392,97 @@ export default function AIAssistant({
               {loadingRecs ? (
                 <div className="py-12 text-center text-dim space-y-2">
                   <div className="w-8 h-8 mx-auto rounded-full border-2 border-cyan border-t-transparent animate-spin" />
-                  <p className="text-xs font-mono">Gemini is synthesizing conflict patterns...</p>
+                  <p className="text-xs font-mono">AI is synthesizing conflict patterns...</p>
                 </div>
               ) : recommendations.length > 0 ? (
-                recommendations.map((rec, idx) => (
-                  <div 
-                    key={idx}
-                    className="p-4 rounded-xl border border-border bg-panel-alt/50 hover:border-slate-700 transition-all space-y-2.5"
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs font-bold text-primary px-2 py-0.5 rounded bg-deep border border-border">
-                          {rec.train_id}
-                        </span>
-                        <span className="font-mono text-xs text-secondary">
-                          @ {rec.station_id}
+                recommendations.map((rec, idx) => {
+                  const recKey = `${rec.train_id}|${rec.station_id}|${rec.recommended_platform ?? ""}`;
+                  const isApplying = applyingKey === recKey;
+                  const isApplied = Boolean(appliedKeys[recKey]);
+                  const hasPlatform = typeof rec.recommended_platform === "number" && rec.recommended_platform >= 1;
+
+                  return (
+                    <div
+                      key={idx}
+                      className="p-4 rounded-xl border border-border bg-panel-alt/50 hover:border-slate-700 transition-all space-y-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-mono text-xs font-bold text-primary px-2 py-0.5 rounded bg-deep border border-border">
+                            {rec.train_id}
+                          </span>
+                          <span className="font-mono text-xs text-secondary">
+                            @ {rec.station_id}
+                          </span>
+                          {hasPlatform && (
+                            <span className="font-mono text-[10px] font-semibold px-2 py-0.5 rounded bg-cyan/15 border border-cyan/30 text-cyan">
+                              Platform {rec.recommended_platform}
+                            </span>
+                          )}
+                        </div>
+
+                        <span className={`text-[10px] font-mono px-2 py-0.5 rounded uppercase font-semibold border ${
+                          rec.priority_level === "high"
+                            ? "bg-red/10 border-red/30 text-red"
+                            : rec.priority_level === "medium"
+                            ? "bg-amber/10 border-amber/30 text-amber"
+                            : "bg-cyan/10 border-cyan/30 text-cyan"
+                        }`}>
+                          {rec.priority_level} priority
                         </span>
                       </div>
 
-                      <span className={`text-[10px] font-mono px-2 py-0.5 rounded uppercase font-semibold border ${
-                        rec.priority_level === "high"
-                          ? "bg-red/10 border-red/30 text-red"
-                          : rec.priority_level === "medium"
-                          ? "bg-amber/10 border-amber/30 text-amber"
-                          : "bg-cyan/10 border-cyan/30 text-cyan"
-                      }`}>
-                        {rec.priority_level} priority
-                      </span>
-                    </div>
+                      <div className="text-xs font-medium text-slate-100">
+                        {rec.suggestion}
+                      </div>
 
-                    <div className="text-xs font-medium text-slate-100">
-                      {rec.suggestion}
-                    </div>
+                      <div className="text-xs text-secondary leading-relaxed bg-deep/60 p-2.5 rounded-lg border border-border/80">
+                        <span className="text-dim font-medium block mb-0.5">Rationale:</span>
+                        {rec.rationale}
+                      </div>
 
-                    <div className="text-xs text-secondary leading-relaxed bg-deep/60 p-2.5 rounded-lg border border-border/80">
-                      <span className="text-dim font-medium block mb-0.5">Rationale:</span>
-                      {rec.rationale}
-                    </div>
+                      {(hasPlatform || onSelectTrain) && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          {hasPlatform && onApplyOverride && (
+                            <button
+                              type="button"
+                              onClick={() => handleApplyRecommendation(rec)}
+                              disabled={isApplying || isApplied}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all inline-flex items-center gap-1.5 cursor-pointer disabled:cursor-default ${
+                                isApplied
+                                  ? "bg-emerald-500/15 border border-emerald-500/30 text-emerald-400"
+                                  : "bg-cyan hover:bg-cyan-glow text-deep shadow-sm shadow-cyan/20 disabled:opacity-60"
+                              }`}
+                            >
+                              {isApplying
+                                ? "Applying..."
+                                : isApplied
+                                ? `Applied P${rec.recommended_platform} ✓`
+                                : `Apply P${rec.recommended_platform} Override`}
+                            </button>
+                          )}
 
-                    {onSelectTrain && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectTrain(rec.train_id, rec.station_id);
-                          onClose();
-                        }}
-                        className="text-xs text-cyan hover:text-cyan-glow font-medium inline-flex items-center gap-1 cursor-pointer pt-1"
-                      >
-                        Pre-fill in override panel &rarr;
-                      </button>
-                    )}
-                  </div>
-                ))
+                          {onSelectTrain && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onSelectTrain(
+                                  rec.train_id,
+                                  rec.station_id,
+                                  hasPlatform ? rec.recommended_platform! : undefined
+                                );
+                                onClose();
+                              }}
+                              className="text-xs text-cyan hover:text-cyan-glow font-medium inline-flex items-center gap-1 cursor-pointer px-2 py-1"
+                            >
+                              Pre-fill in override panel &rarr;
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
               ) : (
                 <div className="py-12 text-center rounded-xl border border-dashed border-border/80 bg-deep/30 space-y-2">
                   <div className="w-10 h-10 rounded-full bg-cyan/10 border border-cyan/20 text-cyan flex items-center justify-center mx-auto">
@@ -488,7 +545,7 @@ export default function AIAssistant({
                             <path d="M12 22v-4" />
                             <path d="M22 12h-4" />
                           </svg>
-                          Gemini Operations Assistant
+                          AI Operations Assistant
                         </div>
                       )}
                       <div className="whitespace-pre-wrap">{msg.text}</div>
@@ -503,7 +560,7 @@ export default function AIAssistant({
                   <div className="flex flex-col items-start">
                     <div className="max-w-[85%] rounded-xl p-3.5 text-xs bg-panel-alt border border-border text-dim flex items-center gap-2.5 shadow-md shadow-black/20">
                       <div className="w-4 h-4 rounded-full border-2 border-cyan border-t-transparent animate-spin" />
-                      <span>Gemini is analyzing the schedule...</span>
+                      <span>AI is analyzing the schedule...</span>
                     </div>
                   </div>
                 )}
