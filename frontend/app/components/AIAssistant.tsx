@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useCallback, FormEvent } from "react";
 import { AIRecommendation, AIChatMessage, AIStatus } from "../types";
+import { fetchBackend } from "../utils/api";
 
 interface Props {
   isOpen: boolean;
@@ -59,16 +60,9 @@ export default function AIAssistant({
 
   const fetchApi = useCallback(async (path: string, options?: RequestInit): Promise<Response> => {
     if (apiUrl && apiUrl !== "http://127.0.0.1:8000") {
-      return fetch(`${apiUrl}${path}`, options);
+      return fetch(`${apiUrl.replace(/\/+$/, "")}${path}`, options);
     }
-    try {
-      const res = await fetch(`/api/backend${path}`, options);
-      if (res.status !== 404) return res;
-    } catch {
-      // proxy fallback
-    }
-    const host = typeof window !== "undefined" && window.location.hostname === "localhost" ? "localhost" : "127.0.0.1";
-    return fetch(`http://${host}:8000${path}`, options);
+    return fetchBackend(path, options);
   }, [apiUrl]);
 
   // Fetch AI configuration status

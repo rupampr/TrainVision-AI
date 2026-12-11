@@ -1,8 +1,9 @@
 // API and WebSocket connection utilities with Next.js proxy and loopback fallback
 
 export async function fetchBackend(path: string, options?: RequestInit): Promise<Response> {
-  if (process.env.NEXT_PUBLIC_API_URL) {
-    return fetch(`${process.env.NEXT_PUBLIC_API_URL}${path}`, options);
+  const configuredUrl = process.env.NEXT_PUBLIC_API_URL?.replace(/\/+$/, "");
+  if (configuredUrl) {
+    return fetch(`${configuredUrl}${path}`, options);
   }
 
   // 1. Try same-origin Next.js reverse proxy (/api/backend/...)
@@ -23,8 +24,9 @@ export async function fetchBackend(path: string, options?: RequestInit): Promise
 }
 
 export function getWebSocketUrl(path: string = "/ws"): string {
-  if (process.env.NEXT_PUBLIC_WS_URL) {
-    return `${process.env.NEXT_PUBLIC_WS_URL}${path}`;
+  const configuredWs = process.env.NEXT_PUBLIC_WS_URL?.replace(/\/+$/, "");
+  if (configuredWs) {
+    return `${configuredWs}${path}`;
   }
   const host = typeof window !== "undefined" && window.location.hostname === "localhost"
     ? "localhost"
