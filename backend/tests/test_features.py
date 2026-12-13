@@ -10,7 +10,7 @@ if BACKEND_DIR not in sys.path:
 from ilp_optimizer import ilp_optimizer
 from models import DelayInjection, ExtraVisitInput, SimulationRequest, Station, Visit
 from optimizer import greedy_optimizer
-from simulation_analytics import build_analytics_report, run_simulation
+from simulation_analytics import build_analytics_report, limit_visits_per_station, run_simulation
 from ai_assistant import AIAssistantError, _build_context, _get_client, _sanitize_recommendations
 
 
@@ -44,6 +44,28 @@ class TrainVisionBackendTests(unittest.TestCase):
             self.assertGreaterEqual(st.utilization_pct, 0.0)
             self.assertLessEqual(st.utilization_pct, 100.0)
             self.assertEqual(len(st.platforms), st.total_platforms)
+
+    def test_analytics_report_limits_trains_per_station(self):
+        limited = limit_visits_per_station(
+            self.visits,
+            overrides={("T207", "SRC"): 2},
+            max_per_station=3,
+            now_minutes=8 * 60,
+        )
+        by_station = {}
+        for v in limited:
+            by_station.setdefault(v.station_id, []).append(v)
+        for st_visits in by_station.values():
+            self.assertLessEqual(len(st_visits), 3)
+        src_ids = {v.train_id for v in by_station["SRC"]}
+        self.assertIn("T207", src_ids)
+
+        report = build_analytics_report("greedy", self.visits, self.stations, {}, max_per_station=3)
+        self.assertEqual(report.total_available_trains, len(self.visits))
+        self.assertEqual(report.max_per_station, 3)
+        self.assertLessEqual(len(report.schedule), 9)
+        for st in report.stations:
+            self.assertLessEqual(st.train_count, 3)
 
     def test_simulation_delay_and_extra_train(self):
         req = SimulationRequest(

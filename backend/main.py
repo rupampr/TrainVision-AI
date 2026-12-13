@@ -219,13 +219,20 @@ def delete_override(
 
 
 @app.get("/analytics", response_model=AnalyticsResponse)
-def get_analytics(algorithm: str = "greedy", db: Session = Depends(get_db)):
+def get_analytics(
+    algorithm: str = "greedy",
+    max_per_station: int = 6,
+    db: Session = Depends(get_db),
+):
     """Computes platform utilization, station breakdowns, and Greedy vs ILP benchmarks."""
     active_algo = "ilp" if algorithm == "ilp" else "greedy"
     visits = get_current_visits()
     overrides = load_overrides_dict(db)
+    limit = max_per_station if max_per_station > 0 else None
     try:
-        return build_analytics_report(active_algo, visits, STATIONS, overrides)
+        return build_analytics_report(
+            active_algo, visits, STATIONS, overrides, max_per_station=limit
+        )
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Analytics generation failed: {type(e).__name__}: {e}")
 

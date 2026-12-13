@@ -38,6 +38,7 @@ export default function AnalyticsView({
   const [analytics, setAnalytics] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
+  const [maxPerStation, setMaxPerStation] = useState<number>(6);
   const [ganttStation, setGanttStation] = useState<string>(
     currentStation !== "ALL" ? currentStation : stations[0]?.id || "HWH"
   );
@@ -57,7 +58,9 @@ export default function AnalyticsView({
       setLoading(true);
       setError(null);
       try {
-        const res = await fetchBackend(`/analytics?algorithm=${algorithm}`);
+        const res = await fetchBackend(
+          `/analytics?algorithm=${algorithm}&max_per_station=${maxPerStation}`
+        );
         if (!res.ok) {
           const errBody = await res.json().catch(() => null);
           throw new Error(errBody?.detail || `Server returned ${res.status}`);
@@ -81,7 +84,7 @@ export default function AnalyticsView({
     return () => {
       cancelled = true;
     };
-  }, [algorithm, scheduleVersion]);
+  }, [algorithm, scheduleVersion, maxPerStation]);
 
   const ganttData = useMemo(() => {
     const stationObj = stations.find((s) => s.id === activeGanttStation);
@@ -97,13 +100,18 @@ export default function AnalyticsView({
         minStart: 8 * 60,
         maxEnd: 10 * 60,
         ticks: [8 * 60, 8 * 60 + 30, 9 * 60, 9 * 60 + 30, 10 * 60],
+        wrapMidnight: false,
       };
     }
 
-    const starts = entries.map((e) => toMinutes(e.actual_arrival));
-    const ends = entries.map((e) => {
-      const s = toMinutes(e.actual_arrival);
-      let d = toMinutes(e.actual_departure) - s;
+    const rawStarts = entries.map((e) => toMinutes(e.actual_arrival));
+    const wrapMidnight =
+      rawStarts.some((m) => m >= 18 * 60) && rawStarts.some((m) => m < 6 * 60);
+
+    const starts = rawStarts.map((m) => (wrapMidnight && m < 6 * 60 ? m + 1440 : m));
+    const ends = entries.map((e, idx) => {
+      const s = starts[idx];
+      let d = toMinutes(e.actual_departure) - toMinutes(e.actual_arrival);
       if (d < 0) d += 1440;
       return s + Math.max(d, 5);
     });
@@ -121,7 +129,7 @@ export default function AnalyticsView({
       ticks.push(t);
     }
 
-    return { platformCount, entries, minStart, maxEnd, ticks };
+    return { platformCount, entries, minStart, maxEnd, ticks, wrapMidnight };
   }, [analytics, activeGanttStation, stations]);
 
   const stationBreakdown = useMemo(() => {
@@ -151,6 +159,9 @@ export default function AnalyticsView({
   const ilp = analytics?.comparison.find((m) => m.algorithm === "ilp");
   const delaySaved =
     greedy && ilp ? greedy.total_delay_minutes - ilp.total_delay_minutes : 0;
+  const shownCount = analytics?.schedule.length ?? 0;
+  const availableCount = analytics?.total_available_trains ?? shownCount;
+  const isLimited = availableCount > shownCount;
 
   return (
     <section aria-labelledby="analytics-heading" className="flex flex-col gap-6">
@@ -158,7 +169,7 @@ export default function AnalyticsView({
       <div className="rounded-xl border border-border bg-panel/70 backdrop-blur-sm shadow-md shadow-black/20 p-5 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <h2 id="analytics-heading" className="text-sm font-semibold tracking-wide text-primary">
                 Optimizer Benchmark: Greedy vs ILP
               </h2>
@@ -167,15 +178,42 @@ export default function AnalyticsView({
                   Recommended: {analytics.recommended_algorithm.toUpperCase()}
                 </span>
               )}
+              {isLimited && (
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-cyan/10 border border-cyan/30 text-cyan">
+                  Showing {shownCount} of {availableCount} trains
+                </span>
+              )}
             </div>
             <p className="text-[11px] text-dim mt-0.5">
-              Live head-to-head comparison on current traffic &amp; manual overrides
+              Head-to-head comparison on {isLimited ? `up to ${maxPerStation} trains/station` : "current traffic"} &amp; manual overrides
               {delaySaved > 0 ? ` — ILP saves ${delaySaved} min total delay` : ""}
             </p>
           </div>
-          {loading && (
-            <span className="text-[11px] font-mono text-cyan animate-pulse">Refreshing...</span>
-          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            {loading && (
+              <span className="text-[11px] font-mono text-cyan animate-pulse">Refreshing...</span>
+            )}
+            <div className="flex items-center gap-1 rounded-lg bg-deep p-0.5 border border-border">
+              {[
+                { label: "6 / stn", value: 6 },
+                { label: "10 / stn", value: 10 },
+                { label: "All", value: 0 },
+              ].map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => setMaxPerStation(opt.value)}
+                  className={`px-2 py-1 rounded-md text-[11px] font-mono transition-colors cursor-pointer ${
+                    maxPerStation === opt.value
+                      ? "bg-cyan/15 text-cyan font-semibold border border-cyan/40"
+                      : "text-secondary hover:text-primary border border-transparent"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -350,8 +388,10 @@ export default function AnalyticsView({
 
                     {/* Train Blocks */}
                     {rowEntries.map((entry, idx) => {
-                      const startMin = toMinutes(entry.actual_arrival);
-                      let durMin = toMinutes(entry.actual_departure) - startMin;
+                      const rawStart = toMinutes(entry.actual_arrival);
+                      const startMin =
+                        ganttData.wrapMidnight && rawStart < 6 * 60 ? rawStart + 1440 : rawStart;
+                      let durMin = toMinutes(entry.actual_departure) - rawStart;
                       if (durMin < 0) durMin += 1440;
                       durMin = Math.max(durMin, 5);
 

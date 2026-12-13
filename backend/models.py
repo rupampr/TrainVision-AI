@@ -130,6 +130,8 @@ class AnalyticsResponse(BaseModel):
     recommended_algorithm: Literal["greedy", "ilp"]
     stations: List[StationAnalytics]
     generated_at: str
+    total_available_trains: Optional[int] = None
+    max_per_station: Optional[int] = None
 
 
 class SimulationImpactItem(BaseModel):

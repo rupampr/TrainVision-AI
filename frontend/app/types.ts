@@ -138,6 +138,8 @@ export interface AnalyticsResponse {
   recommended_algorithm: "greedy" | "ilp";
   stations: StationAnalytics[];
   generated_at: string;
+  total_available_trains?: number | null;
+  max_per_station?: number | null;
 }
 
 export interface DelayInjection {

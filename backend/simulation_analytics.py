@@ -139,14 +139,65 @@ def compute_station_analytics(
     return results
 
 
+def limit_visits_per_station(
+    visits: List[Visit],
+    overrides: Dict[Tuple[str, str], int],
+    max_per_station: Optional[int],
+    now_minutes: Optional[int] = None,
+) -> List[Visit]:
+    """Selects a compact, chronological subset of visits per station for uncluttered analytics."""
+    if not max_per_station or max_per_station <= 0:
+        return list(visits)
+
+    if now_minutes is None:
+        now = datetime.now()
+        now_minutes = now.hour * 60 + now.minute
+    ref_min = (now_minutes - 30) % (24 * 60)
+
+    def _visit_sort_key(v: Visit) -> Tuple[int, int, str]:
+        arr_offset = (to_minutes(v.scheduled_arrival) - ref_min) % (24 * 60)
+        return (arr_offset, -v.priority, v.train_id)
+
+    by_station: Dict[str, List[Visit]] = {}
+    for v in visits:
+        by_station.setdefault(v.station_id, []).append(v)
+
+    limited: List[Visit] = []
+    for st_visits in by_station.values():
+        if len(st_visits) <= max_per_station:
+            limited.extend(st_visits)
+            continue
+
+        overridden = sorted(
+            (v for v in st_visits if (v.train_id, v.station_id) in overrides),
+            key=_visit_sort_key,
+        )
+        regular = sorted(
+            (v for v in st_visits if (v.train_id, v.station_id) not in overrides),
+            key=_visit_sort_key,
+        )
+        chosen = overridden[:max_per_station]
+        remaining = max_per_station - len(chosen)
+        if remaining > 0:
+            chosen.extend(regular[:remaining])
+        chosen.sort(key=_visit_sort_key)
+        limited.extend(chosen)
+
+    return limited
+
+
 def build_analytics_report(
     active_algorithm: Literal["greedy", "ilp"],
     visits: List[Visit],
     stations: List[Station],
     overrides: Dict[Tuple[str, str], int],
+    max_per_station: Optional[int] = None,
 ) -> AnalyticsResponse:
-    greedy_sched, greedy_conf, greedy_ms = _run_timed("greedy", visits, stations, overrides)
-    ilp_sched, ilp_conf, ilp_ms = _run_timed("ilp", visits, stations, overrides)
+    effective_limit = max_per_station if max_per_station and max_per_station > 0 else None
+    scoped_visits = limit_visits_per_station(visits, overrides, effective_limit)
+
+    greedy_sched, greedy_conf, greedy_ms = _run_timed("greedy", scoped_visits, stations, overrides)
+    ilp_sched, ilp_conf, ilp_ms = _run_timed("ilp", scoped_visits, stations, overrides)
 
     greedy_metrics = compute_metrics("greedy", greedy_sched, greedy_conf, greedy_ms)
     ilp_metrics = compute_metrics("ilp", ilp_sched, ilp_conf, ilp_ms)
@@ -170,6 +221,8 @@ def build_analytics_report(
         recommended_algorithm=recommended,
         stations=compute_station_analytics(stations, active_sched, active_conf),
         generated_at=datetime.now().isoformat(),
+        total_available_trains=len(visits),
+        max_per_station=effective_limit,
     )
 
 
