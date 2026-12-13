@@ -1,21 +1,15 @@
 "use client";
 
 import { useState, useEffect, useRef, useMemo } from "react";
-import { TrainPositionsMap, TrainPosition, ScheduleEntry } from "../types";
+import { TrainPositionsMap, ScheduleEntry } from "../types";
 import { fetchBackend, getWebSocketUrl } from "../utils/api";
+import RadarRouteMap from "./RadarRouteMap";
 
 interface Props {
   schedule?: ScheduleEntry[];
   onSelectTrain?: (trainId: string, stationId: string) => void;
   onOpenAIWithQuery?: (query: string) => void;
 }
-
-// Coordinate bounds for the KGP -> SRC -> HWH South Eastern Railway line
-const CORRIDOR_STATIONS = [
-  { id: "KGP", name: "Kharagpur Jn", platforms: 6, lng: 87.3245, lat: 22.3428, xPct: 12 },
-  { id: "SRC", name: "Santragachi Jn", platforms: 4, lng: 88.2789, lat: 22.5821, xPct: 56 },
-  { id: "HWH", name: "Howrah Jn", platforms: 8, lng: 88.3424, lat: 22.5833, xPct: 88 },
-];
 
 function getCardinalDirection(angle: number = 0): string {
   const directions = ["N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE", "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW"];
@@ -62,9 +56,31 @@ export default function LiveRadar({ schedule = [], onSelectTrain, onOpenAIWithQu
 
   // Connect to WebSocket with auto-reconnect & heartbeat
   useEffect(() => {
-    fetchInitialPositions();
+    let active = true;
+
+    const hydrateInitialPositions = async () => {
+      try {
+        const res = await fetchBackend("/train-positions");
+        if (active && res.ok) {
+          const data = await res.json();
+          if (active && data && typeof data === "object") {
+            setPositions(data);
+            setLastUpdated(new Date());
+            const firstTrain = Object.keys(data)[0];
+            if (firstTrain) {
+              setSelectedTrainId((prev) => prev ?? firstTrain);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn("Initial train-positions hydration warning:", err);
+      }
+    };
+
+    hydrateInitialPositions();
 
     const connectWebSocket = () => {
+      if (!active) return;
       setConnectionStatus("connecting");
       const url = getWebSocketUrl("/ws");
 
@@ -73,6 +89,7 @@ export default function LiveRadar({ schedule = [], onSelectTrain, onOpenAIWithQu
         wsRef.current = ws;
 
         ws.onopen = () => {
+          if (!active) return;
           setConnectionStatus("connected");
           // Heartbeat ping every 25s to keep connection alive
           if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
@@ -84,6 +101,7 @@ export default function LiveRadar({ schedule = [], onSelectTrain, onOpenAIWithQu
         };
 
         ws.onmessage = (event) => {
+          if (!active) return;
           try {
             const message = JSON.parse(event.data);
             if (message.type === "positions" && message.data) {
@@ -101,6 +119,7 @@ export default function LiveRadar({ schedule = [], onSelectTrain, onOpenAIWithQu
         };
 
         ws.onclose = () => {
+          if (!active) return;
           setConnectionStatus("disconnected");
           if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
           // Reconnect with backoff
@@ -109,6 +128,7 @@ export default function LiveRadar({ schedule = [], onSelectTrain, onOpenAIWithQu
         };
       } catch (err) {
         console.warn("Failed to initiate WebSocket:", err);
+        if (!active) return;
         setConnectionStatus("disconnected");
         reconnectTimeoutRef.current = setTimeout(connectWebSocket, 6000);
       }
@@ -117,6 +137,7 @@ export default function LiveRadar({ schedule = [], onSelectTrain, onOpenAIWithQu
     connectWebSocket();
 
     return () => {
+      active = false;
       if (wsRef.current) {
         wsRef.current.close();
       }
@@ -156,20 +177,6 @@ export default function LiveRadar({ schedule = [], onSelectTrain, onOpenAIWithQu
     if (!selectedTrainId) return null;
     return trackedTrains.find((t) => t.trainId === selectedTrainId) || null;
   }, [selectedTrainId, trackedTrains]);
-
-  // Normalize train position (LNG 87.32 -> 88.35) into percentage for corridor display
-  const getNormalizedX = (pos: TrainPosition, stationCode?: string): number => {
-    if (pos.lng !== undefined && pos.lng !== null) {
-      const minLng = 87.25;
-      const maxLng = 88.42;
-      const clamped = Math.max(minLng, Math.min(maxLng, pos.lng));
-      return ((clamped - minLng) / (maxLng - minLng)) * 80 + 10;
-    }
-    // Fallback to station anchor
-    if (stationCode === "KGP") return 15;
-    if (stationCode === "SRC") return 55;
-    return 85;
-  };
 
   return (
     <section aria-labelledby="live-radar-heading" className="flex flex-col gap-5">
@@ -255,163 +262,16 @@ export default function LiveRadar({ schedule = [], onSelectTrain, onOpenAIWithQu
         </div>
       </div>
 
-      {/* Main Interactive Track Radar Canvas */}
-      <div className="relative w-full rounded-2xl border border-border bg-gradient-to-b from-panel/90 to-deep/95 p-6 overflow-hidden shadow-xl shadow-black/40">
-        {/* Subtle Radar Background Grid & Glow Lines */}
-        <div className="absolute inset-0 bg-[linear-gradient(to_right,#33415515_1px,transparent_1px),linear-gradient(to_bottom,#33415515_1px,transparent_1px)] bg-[size:24px_24px] pointer-events-none" />
-        <div className="absolute top-0 right-0 w-96 h-96 bg-cyan/5 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 space-y-6">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-mono font-semibold uppercase tracking-widest text-cyan flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-cyan animate-ping" />
-              Mainline Sector Track Visualizer (KGP &harr; SRC &harr; HWH)
-            </span>
-            <span className="text-[11px] font-mono text-dim">
-              Tracking {trackedTrains.length} trains live
-            </span>
-          </div>
-
-          {/* Interactive Schematic Track View */}
-          <div className="relative py-12 px-4 my-2 select-none">
-            {/* Dual Mainline Tracks */}
-            <div className="relative h-12 flex flex-col justify-center gap-3">
-              {/* Up Line */}
-              <div className="relative h-1.5 w-full bg-slate-800 rounded-full border border-slate-700/60 shadow-inner">
-                <div className="absolute inset-0 bg-gradient-to-r from-cyan/30 via-cyan/60 to-cyan/30 rounded-full" />
-                {/* Track ties / sleepers markings */}
-                <div className="absolute inset-0 bg-[repeating-linear-gradient(90deg,transparent,transparent_14px,#475569_14px,#475569_16px)] opacity-40" />
-              </div>
-
-              {/* Down Line */}
-              <div className="relative h-1.5 w-full bg-slate-800 rounded-full border border-slate-700/60 shadow-inner">
-                <div className="absolute inset-0 bg-gradient-to-r from-slate-700 via-cyan/40 to-slate-700 rounded-full" />
-                <div className="absolute inset-0 bg-[repeating-linear-gradient(90deg,transparent,transparent_14px,#475569_14px,#475569_16px)] opacity-40" />
-              </div>
-            </div>
-
-            {/* Station Anchors */}
-            {CORRIDOR_STATIONS.map((station) => (
-              <div
-                key={station.id}
-                style={{ left: `${station.xPct}%` }}
-                className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 flex flex-col items-center group cursor-pointer"
-                onClick={() => setSectorFilter(station.id)}
-              >
-                {/* Outer Station Radar Ring */}
-                <div className="w-12 h-12 rounded-full border border-cyan/40 bg-deep/90 flex items-center justify-center shadow-lg shadow-cyan/20 group-hover:border-cyan group-hover:scale-110 transition-all duration-200">
-                  <div className="w-5 h-5 rounded-full bg-cyan/20 border border-cyan/60 flex items-center justify-center text-cyan">
-                    <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                      <rect x="4" y="3" width="16" height="16" rx="2" />
-                      <path d="M4 11h16" />
-                    </svg>
-                  </div>
-                </div>
-
-                {/* Station Label & Platform count */}
-                <div className="mt-3 text-center">
-                  <span className="font-mono text-xs font-bold text-slate-100 tracking-wider block group-hover:text-cyan transition-colors">
-                    {station.id}
-                  </span>
-                  <span className="text-[10px] text-dim block whitespace-nowrap">
-                    {station.name}
-                  </span>
-                  <span className="text-[9px] font-mono text-cyan/80 bg-cyan/10 px-1.5 py-0.2 rounded border border-cyan/20 mt-0.5 inline-block">
-                    {station.platforms} PFs
-                  </span>
-                </div>
-              </div>
-            ))}
-
-            {/* Live Train Blips along Track */}
-            {filteredTrains.map((item) => {
-              const xPos = getNormalizedX(item.position, item.stationId);
-              const isSelected = selectedTrainId === item.trainId;
-              const speed = item.position.speed_kmh || 0;
-              const bearing = item.position.bearing || 0;
-              const delay = item.position.delay_minutes || 0;
-              const isHalted = speed === 0;
-
-              return (
-                <div
-                  key={item.trainId}
-                  style={{ left: `${xPos}%`, top: "35%" }}
-                  onClick={() => setSelectedTrainId(item.trainId)}
-                  className={`absolute -translate-x-1/2 -translate-y-1/2 z-20 cursor-pointer group transition-transform duration-300 ${
-                    isSelected ? "scale-125 z-30" : "hover:scale-115"
-                  }`}
-                  role="button"
-                  tabIndex={0}
-                  aria-label={`Train ${item.trainId} status`}
-                >
-                  {/* Train Marker Ping Circle */}
-                  <div className="relative">
-                    <div
-                      className={`w-9 h-9 rounded-full flex items-center justify-center border shadow-lg transition-all ${
-                        isSelected
-                          ? "bg-cyan text-deep border-white shadow-cyan/60 ring-4 ring-cyan/30"
-                          : isHalted
-                          ? "bg-panel-alt border-amber text-amber shadow-amber/30"
-                          : "bg-deep border-cyan text-cyan shadow-cyan/30"
-                      }`}
-                    >
-                      {/* Directional Bearing Arrow */}
-                      <svg
-                        className="w-4 h-4 transition-transform duration-500"
-                        style={{ transform: `rotate(${bearing}deg)` }}
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      >
-                        <polygon points="12 2 19 21 12 17 5 21 12 2" fill="currentColor" opacity="0.3" />
-                        <line x1="12" y1="2" x2="12" y2="17" />
-                      </svg>
-                    </div>
-
-                    {/* Speed / Delay Tag floating above train */}
-                    <div className="absolute -top-7 left-1/2 -translate-x-1/2 whitespace-nowrap pointer-events-none">
-                      <div className="flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-deep/95 border border-border shadow-xs text-[10px] font-mono">
-                        <span className="font-bold text-primary">{item.trainId}</span>
-                        {speed > 0 ? (
-                          <span className="text-emerald-400 font-semibold">{speed}km/h</span>
-                        ) : (
-                          <span className="text-amber">Halt</span>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Ping wave animation for active moving train */}
-                    {!isHalted && (
-                      <span className="absolute -inset-1 rounded-full border border-cyan/40 animate-ping pointer-events-none opacity-40" />
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Quick Legend */}
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border/80 text-[11px] font-mono text-dim">
-            <div className="flex items-center gap-4">
-              <span className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-cyan" /> Moving Train
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-amber" /> Halted / Signal Wait
-              </span>
-              <span className="flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-slate-700 border border-slate-500" /> Junction Station
-              </span>
-            </div>
-            <span className="text-secondary">
-              Click any train marker to inspect live telemetry &amp; send overrides
-            </span>
-          </div>
-        </div>
-      </div>
+      {/* Main Interactive 3-Station Route Map (WebSocket Live) */}
+      <RadarRouteMap
+        trackedTrains={trackedTrains}
+        filteredTrains={filteredTrains}
+        selectedTrainId={selectedTrainId}
+        onSelectTrain={setSelectedTrainId}
+        sectorFilter={sectorFilter}
+        onSelectSector={setSectorFilter}
+        connectionStatus={connectionStatus}
+      />
 
       {/* Train Details Inspector & Telemetry Data Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_360px] gap-5 items-start">

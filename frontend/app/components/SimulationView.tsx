@@ -9,7 +9,6 @@ import {
   Station,
 } from "../types";
 import { fetchBackend } from "../utils/api";
-import SimulationRouteMap from "./SimulationRouteMap";
 
 interface Props {
   algorithm: "greedy" | "ilp";
@@ -24,9 +23,7 @@ export default function SimulationView({ algorithm, stations, schedule }: Props)
   const [delayInjections, setDelayInjections] = useState<DelayInjection[]>([]);
   const [extraVisits, setExtraVisits] = useState<ExtraVisitInput[]>([]);
 
-  // Map selection state
-  const [selectedStationId, setSelectedStationId] = useState<string | null>(null);
-  const [selectedTrainKey, setSelectedTrainKey] = useState<string | null>(null);
+  // Filter state
   const [impactFilter, setImpactFilter] = useState<ImpactFilter>("all");
 
   // Delay injection form state
@@ -139,7 +136,6 @@ export default function SimulationView({ algorithm, stations, schedule }: Props)
       setBlockedPlatforms(nextBlocked);
       setDelayInjections([]);
       setExtraVisits([]);
-      setSelectedStationId(firstSt);
       runSimulation(nextBlocked, [], []);
     } else if (preset === "cascade" && firstTrain) {
       const nextDelays = [
@@ -148,7 +144,6 @@ export default function SimulationView({ algorithm, stations, schedule }: Props)
       setBlockedPlatforms({});
       setDelayInjections(nextDelays);
       setExtraVisits([]);
-      setSelectedStationId(firstTrain.station_id);
       runSimulation({}, nextDelays, []);
     } else {
       const targetSt = firstTrain?.station_id || firstSt;
@@ -168,7 +163,6 @@ export default function SimulationView({ algorithm, stations, schedule }: Props)
       setBlockedPlatforms({});
       setDelayInjections([]);
       setExtraVisits(nextExtra);
-      setSelectedStationId(targetSt);
       runSimulation({}, [], nextExtra);
     }
   };
@@ -179,8 +173,6 @@ export default function SimulationView({ algorithm, stations, schedule }: Props)
     setExtraVisits([]);
     setSimResult(null);
     setError(null);
-    setSelectedStationId(null);
-    setSelectedTrainKey(null);
   };
 
   const totalBlockedCount = Object.values(blockedPlatforms).reduce(
@@ -288,21 +280,6 @@ export default function SimulationView({ algorithm, stations, schedule }: Props)
         </div>
       </div>
 
-      {/* 3-Station Corridor Route Map */}
-      <SimulationRouteMap
-        stations={stations}
-        baselineSchedule={schedule}
-        simResult={simResult}
-        blockedPlatforms={blockedPlatforms}
-        delayInjections={delayInjections}
-        extraVisits={extraVisits}
-        selectedStationId={selectedStationId}
-        onSelectStation={setSelectedStationId}
-        selectedTrainKey={selectedTrainKey}
-        onSelectTrain={setSelectedTrainKey}
-        onTogglePlatform={toggleBlockedPlatform}
-      />
-
       {/* Disruption Builder Studio */}
       <div className="rounded-2xl border border-border bg-panel/75 backdrop-blur-sm shadow-lg shadow-black/20 p-5 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
@@ -311,7 +288,7 @@ export default function SimulationView({ algorithm, stations, schedule }: Props)
               Scenario Parameters
             </h3>
             <p className="text-[11px] text-dim mt-0.5">
-              Configure disruptions below or click any station on the route map above to toggle platforms directly
+              Configure platform closures, delay injections, and special relief trains for the simulation
             </p>
           </div>
           <div className="flex items-center gap-2 text-[11px] font-mono">
@@ -350,26 +327,17 @@ export default function SimulationView({ algorithm, stations, schedule }: Props)
                 {stations.map((st) => {
                   const blocked = blockedPlatforms[st.id] || [];
                   const openCount = st.platforms - blocked.length;
-                  const isMapFocused = selectedStationId === st.id;
                   return (
                     <div
                       key={st.id}
-                      className={`p-2.5 rounded-lg border transition-colors ${
-                        isMapFocused
-                          ? "bg-panel/90 border-cyan/40"
-                          : "bg-panel/50 border-border/70"
-                      }`}
+                      className="p-2.5 rounded-lg border transition-colors bg-panel/50 border-border/70"
                     >
                       <div className="flex items-center justify-between mb-2">
-                        <button
-                          type="button"
-                          onClick={() => setSelectedStationId(isMapFocused ? null : st.id)}
-                          className="text-[11px] font-mono text-primary hover:text-cyan transition-colors cursor-pointer flex items-center gap-1.5"
-                        >
+                        <div className="text-[11px] font-mono text-primary flex items-center gap-1.5">
                           <span className="font-bold">{st.id}</span>
                           <span className="text-dim">&middot;</span>
                           <span className="text-secondary truncate max-w-[130px]">{st.name}</span>
-                        </button>
+                        </div>
                         <span className="text-[10px] font-mono text-dim">
                           {openCount}/{st.platforms} open
                         </span>
@@ -918,7 +886,7 @@ export default function SimulationView({ algorithm, stations, schedule }: Props)
                   Impacted Trains &amp; Cascading Changes
                 </h3>
                 <p className="text-[11px] text-dim">
-                  Click any row to highlight the train and its station on the corridor route map
+                  Filter by platform shifts, delays, or inserted special trains
                 </p>
               </div>
 
@@ -963,19 +931,10 @@ export default function SimulationView({ algorithm, stations, schedule }: Props)
                   {filteredImpacted.length > 0 ? (
                     filteredImpacted.map((item, idx) => {
                       const rowKey = `${item.train_id}|${item.station_id}`;
-                      const isRowSelected = selectedTrainKey === rowKey;
                       return (
                         <tr
                           key={`${rowKey}-${idx}`}
-                          onClick={() => {
-                            setSelectedTrainKey(isRowSelected ? null : rowKey);
-                            setSelectedStationId(item.station_id);
-                          }}
-                          className={`cursor-pointer transition-colors ${
-                            isRowSelected
-                              ? "bg-cyan/10 hover:bg-cyan/15"
-                              : "hover:bg-slate-800/40"
-                          }`}
+                          className="transition-colors hover:bg-slate-800/40"
                         >
                           <td className="px-4 py-3">
                             <div className="font-mono font-semibold text-primary flex items-center gap-1.5">
