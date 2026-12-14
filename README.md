@@ -138,9 +138,6 @@ Trainvision-AI/
 
 ---
 
-## 6. Setup & Running Locally
-
-No Docker or external database server is required — the backend automatically initializes a local SQLite database at `backend/trainvision.db`.
 
 ### 1. Start the Backend (FastAPI)
 ```bash
