@@ -1,218 +1,140 @@
 # TrainVision AI — Railway Operations Control Center
 
-An intelligent railway platform-scheduling, live-telemetry, analytics, and disruption-simulation control center for the South Eastern Railway corridor (**Howrah Junction `HWH`**, **Santragachi Junction `SRC`**, and **Kharagpur Junction `KGP`**).
+**TrainVision AI** is a real-time railway platform-scheduling, live corridor tracking, analytics, and disruption-simulation control center built for the South Eastern Railway corridor connecting **Howrah Junction (`HWH`)**, **Santragachi Junction (`SRC`)**, and **Kharagpur Junction (`KGP`)**.
 
-TrainVision AI pairs **deterministic Operations Research optimization** (Greedy heuristic vs. PuLP CBC Integer Linear Programming) with **real-time WebSocket tracking**, a **non-destructive What-If disruption sandbox**, **SQLite-backed controller audit logging**, and an **actionable AI Operations Copilot** that lets controllers apply recommended platform overrides in one click.
+Railway station controllers routinely juggle tight platform capacities, overlapping arrivals, late-running expresses, freight traffic, and sudden platform closures. TrainVision AI assists controllers by combining **Operations Research optimization**, **live telemetry streaming**, **non-destructive What-If simulation**, **persistent override auditing**, and a **context-aware AI Operations Copilot** in a single web workspace.
 
 ---
 
-## 1. System Architecture
+## What TrainVision AI Does
 
-```text
-┌────────────────────────────────────┐        REST / WS        ┌─────────────────────────────────────┐
-│              Frontend              │◄───────────────────────►│               Backend               │
-│   Next.js 16 · React 19 · TW v4    │                         │          FastAPI + Uvicorn          │
-│                                    │                         │                                     │
-│  • Schedule & Conflict Console     │                         │  • Greedy & PuLP ILP Optimizers     │
-│  • Live Track Radar (WebSocket)    │                         │  • Benchmarking & What-If Simulator │
-│  • Analytics & Gantt Timeline      │                         │  • WebSocket Broadcast Loop (10s)   │
-│  • What-If Disruption Simulator    │                         │  • AI Copilot & Recommendations     │
-│  • Google OAuth + Resend Email OTP │                         └──────────┬────────────────┬─────────┘
-└────────────────────────────────────┘                                    │ SQLAlchemy     │ REST
-                                                                          ▼                ▼
-                                                               ┌──────────────────┐  ┌──────────────────────┐
-                                                               │      SQLite      │  │    RailRadar API     │
-                                                               │ • overrides      │  │ • Live station boards│
-                                                               │ • audit_log      │  │ • GPS & speed/bearing│
-                                                               └──────────────────┘  │ • Cached w/ fallback │
-                                                                                     └──────────────────────┘
-```
+### 1. Automated Platform Scheduling & Conflict Resolution
+At the core of TrainVision AI are two independent scheduling engines that allocate platforms and resolve arrival/departure clashes across all three corridor stations (`HWH`: 8 platforms, `SRC`: 4 platforms, `KGP`: 6 platforms), enforcing a **5-minute minimum safety headway** between consecutive trains on the same platform and a minimum 5-minute dwell time:
 
-### Tech Stack
-| Layer | Technologies |
+- **Greedy Heuristic Optimizer:**
+  1. Prioritizes trains with manual controller overrides first, followed by higher train priority (1–10) and earlier scheduled arrival.
+  2. Attempts to place each train on its preferred platform at its scheduled arrival time.
+  3. If that platform is occupied or within the 5-minute headway buffer (or closed for maintenance), it searches alternate open platforms at the same time.
+  4. If all open platforms are busy, it delays the train in **2-minute increments** (up to **30 minutes**) until a conflict-free slot opens—or force-assigns the least-busy platform after 30 minutes and flags the train for manual review.
+  5. Logs every detected clash with root cause, resolution details, and severity (`low`, `medium`, `high`, `critical`).
+
+- **PuLP CBC Integer Linear Programming (ILP) Optimizer:**
+  - Formulates each station's schedule as a Mixed Integer Linear Program solved via **PuLP's CBC solver** (up to a 15-second per-station time limit and 60-minute max delay bound).
+  - Uses binary platform-assignment variables (`x[t, p]`), continuous arrival times (`start[t]`), and disjunctive big-M sequencing constraints (`order[a, b]`) to guarantee no two trains share a platform without the 5-minute safety headway.
+  - Minimizes **priority-weighted total delay** (`sum(priority[t] * delay[t])`), ensuring high-priority trains (e.g., Vande Bharat, Rajdhani, Shatabdi, Duronto) are protected while lower-priority trains absorb unavoidable delays.
+  - Controllers can toggle between **Greedy** and **ILP** live from the top navigation bar and immediately inspect how schedules, delays, and conflicts change.
+
+---
+
+### 2. Live RailRadar Ingestion & Corridor Telemetry
+TrainVision AI connects to live Indian Railways operations while staying resilient when offline or rate-limited:
+
+- **Live Station Boards + Automatic Fallback:** Fetches live arrival/departure boards for `HWH`, `SRC`, and `KGP` from the **RailRadar API**, mapping train categories (Vande Bharat/Rajdhani/Shatabdi → `10`, Duronto → `9`, Superfast → `8`, Mail/Express/Intercity → `7`, Local/MEMU/DEMU → `5`, Passenger → `4`, Freight → `2`) into scheduling priorities. Responses are cached (default 30 minutes) to stay within API quotas, and automatically fall back to a built-in corridor dataset (`trains.json`) if no API key is configured or an outage occurs.
+- **Smart Corridor Prioritization:** To avoid wasting telemetry quota on dozens of idle trains, the tracker scores active visits by **time proximity** to the current clock, **operational priority**, and **active movement/delay continuity**, selecting up to 10 key trains balanced across `KGP`, `SRC`, and `HWH`.
+- **Live GPS, Great-Circle Bearing & WebSocket Streaming:**
+  - Pulls live coordinates, segment progress, speed (`km/h`), and delay minutes from RailRadar (or synthesizes realistic corridor movement for demo trains).
+  - Interpolates coordinates between route stops when needed and computes true spherical compass bearings (`0°–360°`).
+  - Smoothly extrapolates moving train positions along their heading vectors between API refreshes and pushes updates to connected browsers **every 10 seconds over WebSockets**, rendered on an interactive **SVG Corridor Route Map (`KGP → SRC → HWH`)** with live status badges, cardinal headings, and search/sector filtering.
+
+---
+
+### 3. Head-to-Head Analytics & Platform Occupancy Gantt
+Controllers can evaluate schedule quality and solver trade-offs in real time:
+
+- **Greedy vs. ILP Live Benchmarking:** Runs both optimizers side-by-side over the current station window (focusing on the nearest upcoming trains per station while keeping overridden trains in view) and compares **on-time percentage**, **total delay minutes**, **priority-weighted delay**, **maximum single-train delay**, **conflict count**, and **solver execution time (ms)**—automatically recommending whichever algorithm achieves lower priority-weighted delay.
+- **Interactive Platform Occupancy Gantt & Utilization:** Visualizes every platform's timeline across `HWH`, `SRC`, and `KGP`, computes per-platform and per-station occupancy percentages, and lets controllers click scheduled train bars to pre-fill manual overrides.
+
+---
+
+### 4. Non-Destructive What-If Disruption Simulator
+Before disruptions hit live operations—or before committing to a mitigation plan—controllers can test scenarios safely in memory without altering saved database overrides:
+
+- **Platform Maintenance Closures:** Block specific platforms at any station (validating that at least one platform stays open) to see how trains reroute.
+- **Delay Injections:** Add cascading arrival/departure delays (in minutes) to specific incoming trains.
+- **Extra / Emergency Train Insertions:** Inject unscheduled special trains with custom priority, dwell window, and preferred platform.
+- **Impact Diff & Solver Comparison:** Runs both Greedy and ILP against the disrupted state, compares baseline vs. disrupted KPIs, and lists every **impacted train** with its platform change, arrival shift, and delay delta.
+
+---
+
+### 5. Manual Controller Overrides & SQLite Audit Trail
+Human controllers always retain final authority over automated optimizers:
+
+- **Pinned Platform Overrides:** Assign any train at a station to a specific platform. Both Greedy and ILP treat active overrides as hard constraints (flagging overlaps for manual review if an override creates a clash).
+- **Zero-Config Persistence & Audit Log:** Overrides and every controller action (`OVERRIDE`, `UNOVERRIDE`, `RESET`) are stored in a local **SQLite** database via SQLAlchemy, providing a searchable, timestamped audit history in the UI.
+
+---
+
+### 6. Actionable AI Operations Copilot (Google Gemini)
+Powered by the `google-genai` SDK (`gemini-flash-latest` by default), the slide-out AI Copilot translates raw schedule tables and conflict logs into clear operational guidance:
+
+- **Context-Grounded Operations Chat:** Controllers can ask free-text questions (e.g., *"Why was T104 delayed?"* or jump straight from a train on the Live Radar). Prompts are grounded directly in the active schedule, station platform counts, and conflict log.
+- **One-Click Smart Recommendations:** When conflicts exist, the AI generates structured JSON recommendations (`train_id`, `station_id`, `recommended_platform`, rationale, and priority level). Every suggested platform is validated against that station's actual platform capacity (`1..N`) and rendered with **Apply Override** and **Pre-fill** actions.
+
+---
+
+### 7. Session-Protected Controller Access
+The control center workspace is protected by server-verified, HMAC-SHA256 signed HTTP-only cookies (`tv_session`, 7-day expiry, verified via timing-safe comparison), supporting:
+- **Google OAuth 2.0** sign-in
+- **6-Digit Email OTP** verification delivered via **Resend** (`tv_otp` challenge cookie, 10-minute expiry)
+
+---
+
+## Tech Stack & High-Level Layout
+
+| Component | Stack |
 |---|---|
-| **Backend** | Python 3.12, FastAPI (`0.115.0`), Uvicorn, Pydantic v2, PuLP (`2.9.0` CBC solver), SQLAlchemy (`2.0.35`), SQLite |
-| **Frontend** | Next.js (`16.3.5`), React (`19.2.8`), TypeScript, Tailwind CSS v4 |
-| **Auth & Notifications** | HMAC-SHA256 HTTP-only sessions, Google OAuth 2.0 (redirect + GIS ID token), Resend Email 6-digit OTP |
-| **Live Telemetry & AI** | WebSockets (`/ws`), RailRadar REST API (cached with offline static fallback), AI Operations Engine |
+| **Backend (`backend/`)** | Python 3.12, FastAPI (`0.115.0`), Uvicorn, Pydantic v2, PuLP (`2.9.0` CBC), SQLAlchemy (`2.0.35`), SQLite, `google-genai` (`1.2.0`) |
+| **Frontend (`frontend/`)** | Next.js (`16.3.5`), React (`19.2.8`), TypeScript (`^5`), Tailwind CSS v4 |
+| **External Integrations** | RailRadar REST API (live boards & train GPS), Google Gemini API, Google OAuth 2.0, Resend Email API |
+
+- **`backend/`** — FastAPI server (`main.py`), Greedy & ILP optimizers, RailRadar ingestion & telemetry extrapolation, analytics/What-If simulation engine, Gemini AI copilot, WebSocket broadcaster, SQLite ORM models, and `trains.json` fallback data.
+- **`frontend/`** — Next.js App Router application featuring the auth gate, route guard proxy, API/WebSocket client, and four main operational views (`ScheduleView`, `LiveRadar` + `RadarRouteMap`, `AnalyticsView`, `SimulationView`) alongside `ControlPanel`, `AuditLogModal`, and `AIAssistant`.
 
 ---
 
-## 2. Corridor & Scheduling Model
+## Getting Started
 
-The control center manages three stations along the South Eastern Railway corridor:
+No Docker or external database server is required; the backend initializes `backend/trainvision.db` automatically on startup.
 
-| Station Code | Station Name | Platforms |
-|---|---|---|
-| `HWH` | Howrah Junction | 8 |
-| `SRC` | Santragachi Junction | 4 |
-| `KGP` | Kharagpur Junction | 6 |
-
-### Two Scheduling Engines
-1. **Greedy Heuristic (`optimizer.py`)** — Sorts fixed controller overrides first, then priority (descending) and scheduled arrival. Assigns the preferred platform when free with a **5-minute minimum headway**, tries alternate platforms at the same time, and incrementally shifts arrival times in 2-minute steps (up to 30 minutes) if all platforms are busy.
-2. **Integer Linear Programming (`ilp_optimizer.py`)** — Solves a PuLP CBC MILP formulation per station using binary platform assignment (`x[t, p]`), continuous arrival times (`start[t]`), and disjunctive big-M headway sequencing (`order[t1, t2]`) to **minimize priority-weighted total delay** (`sum(priority[t] * delay[t])`) while honoring all manual overrides and blocked maintenance platforms.
-
----
-
-## 3. Key Capabilities
-
-### Four Control-Center Views
-1. **Timetable & Conflicts (`ScheduleView.tsx`)** — Live platform allocation schedule, KPI summary cards (active trains, delayed/conflict count, on-time %), station sector filtering (`ALL`, `HWH`, `SRC`, `KGP`), override badges, and automated conflict resolution logs.
-2. **Live Track Radar (`LiveRadar.tsx`)** — Real-time WebSocket (`/ws`, 10-second push with HTTP hydration and auto-reconnect) corridor tracker across `KGP -> SRC -> HWH` displaying speed, compass bearing, delay telemetry, search/sector filters, and direct AI Copilot query handoff.
-3. **Analytics & Platform Gantt (`AnalyticsView.tsx`)** — Head-to-head **Greedy vs. ILP** live benchmark (on-time %, total delay, priority-weighted delay, max delay, conflict count, solver runtime in ms, and recommended algorithm), interactive **Platform Occupancy Gantt Timeline** (click any train bar to prefill an override), and per-station/platform utilization metrics.
-4. **What-If Disruption Simulator (`SimulationView.tsx`)** — Non-destructive in-memory sandbox to test **platform maintenance closures** (`blocked_platforms`), **delay injections** on incoming trains, and **extra/emergency train insertions**, complete with Greedy vs. ILP disruption comparison and an **Impacted Trains Diff Table**.
-
-### Controller Tools, AI Copilot & Auth
-- **Manual Overrides & Persistent Audit Trail (`ControlPanel.tsx`, `AuditLogModal.tsx`)** — Apply manual platform overrides (`POST /override`), clear single overrides (`DELETE /override/{train_id}/{station_id}`), reset all overrides (`POST /reset`), and review the persistent SQLite audit trail (`GET /log`).
-- **Actionable AI Copilot (`AIAssistant.tsx`)** — Algorithm-aware slide-out drawer with:
-  - **Smart Recommendations:** Conflict-driven platform suggestions validated against station capacities (`1..N`), featuring **1-click `Apply Override`** buttons and **`Pre-fill in override panel`** shortcuts.
-  - **Operations Chat:** Free-text Q&A grounded in the active schedule and conflict log.
-- **Live Data Source Status (`TopNav.tsx`)** — Displays `RailRadar Live` vs. `Static Fallback` status (`GET /data-source`) with a manual refresh trigger (`POST /trains/refresh`).
-- **Session-Protected Authentication (`AuthPage.tsx`, `proxy.ts`)** — Supports Google OAuth 2.0 and Resend 6-digit Email OTP backed by signed HTTP-only cookies.
-
----
-
-## 4. Feature Matrix
-
-| Feature | Status | Primary Files |
-|---|---|---|
-| Greedy platform-assignment optimizer | Done | `backend/optimizer.py` |
-| PuLP CBC ILP optimal scheduler | Done | `backend/ilp_optimizer.py` |
-| Conflict detection & resolution log | Done | `backend/optimizer.py`, `backend/ilp_optimizer.py` |
-| Live RailRadar feed + static fallback (`trains.json`) | Done | `backend/railradar_client.py`, `backend/data/trains.json` |
-| Zero-config SQLite persistence & audit log | Done | `backend/database.py`, `backend/db_models.py` |
-| Manual overrides (apply, clear single, reset all) | Done | `backend/main.py`, `frontend/app/components/ControlPanel.tsx` |
-| Persistent Audit Log drawer UI | Done | `frontend/app/components/AuditLogModal.tsx` |
-| Live Data Source status & manual refresh | Done | `frontend/app/components/TopNav.tsx`, `frontend/app/home/page.tsx` |
-| Actionable AI Copilot (Q&A + 1-click override recommendations) | Done | `backend/ai_assistant.py`, `frontend/app/components/AIAssistant.tsx` |
-| WebSocket Live Track Radar & telemetry | Done | `backend/train_positions.py`, `backend/websocket_manager.py`, `LiveRadar.tsx` |
-| Analytics benchmark & Platform Occupancy Gantt | Done | `backend/simulation_analytics.py`, `AnalyticsView.tsx` |
-| What-If Disruption Simulator | Done | `backend/simulation_analytics.py`, `SimulationView.tsx` |
-| Custom Auth (Google OAuth + Resend Email OTP) | Done | `frontend/lib/auth.ts`, `frontend/app/api/auth/*`, `AuthPage.tsx` |
-
----
-
-## 5. Repository Structure
-
-```text
-Trainvision-AI/
-├── backend/
-│   ├── main.py                     # FastAPI REST & WebSocket server
-│   ├── models.py                   # Pydantic schemas (schedule, analytics, simulation)
-│   ├── optimizer.py                # Greedy platform assignment + headway & blocked platform support
-│   ├── ilp_optimizer.py            # PuLP CBC Integer Linear Programming optimizer
-│   ├── simulation_analytics.py     # Greedy vs ILP benchmark, station utilization, What-If simulator
-│   ├── ai_assistant.py             # AI Operations Q&A & capacity-validated recommendations
-│   ├── railradar_client.py         # RailRadar live station board client & caching
-│   ├── train_positions.py          # Corridor prioritization, GPS/bearing telemetry & extrapolation
-│   ├── websocket_manager.py        # WebSocket connection & broadcast manager
-│   ├── database.py                 # SQLAlchemy engine & SQLite session setup
-│   ├── db_models.py                # OverrideRecord & AuditLogEntry ORM models
-│   ├── data/trains.json            # Station config (HWH/SRC/KGP) & offline demo dataset
-│   ├── tests/test_features.py      # Backend unit tests
-│   └── requirements.txt
-└── frontend/                       # Next.js 16 + React 19 + Tailwind CSS v4
-    ├── next.config.ts              # Rewrites /api/backend/* -> http://127.0.0.1:8000/*
-    ├── proxy.ts                    # Cookie-based route guard
-    ├── .env.example                # Frontend environment variable template
-    ├── lib/auth.ts                 # HMAC session & OTP challenge signing/verification
-    └── app/
-        ├── page.tsx                # Public landing & session redirect
-        ├── AuthPage.tsx            # Google OAuth + Resend 6-digit Email OTP UI
-        ├── api/auth/*              # /config, /google, /google/callback, /google/token, /otp/*, /session, /logout
-        ├── types.ts                # Shared TypeScript interfaces
-        ├── utils/api.ts            # Fetch + WebSocket helpers
-        ├── home/
-        │   ├── layout.tsx          # Server-side HMAC session guard
-        │   └── page.tsx            # Main Operations Control Center
-        └── components/
-            ├── TopNav.tsx          # Algorithm & view switcher, Data Source, Audit Log, AI toggle
-            ├── ScheduleView.tsx    # KPI cards & timetable
-            ├── LiveRadar.tsx       # WebSocket corridor radar
-            ├── AnalyticsView.tsx   # Greedy vs ILP benchmark, Gantt timeline, platform utilization
-            ├── SimulationView.tsx  # Non-destructive What-If disruption sandbox
-            ├── ControlPanel.tsx    # Conflicts, manual override, active override clear, audit trigger
-            ├── AuditLogModal.tsx   # Persistent audit log drawer
-            └── AIAssistant.tsx     # AI recommendations (1-click override) & operations chat
-```
-
----
-
-
-### 1. Start the Backend (FastAPI)
+### 1. Run the Backend
 ```bash
 cd backend
 pip install -r requirements.txt
 python -m uvicorn main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-**Optional `backend/.env` configuration:**
-| Variable | Purpose | Default |
-|---|---|---|
-| `DATABASE_URL` | SQLAlchemy connection string | `sqlite:///./trainvision.db` |
-| `RAILRADAR_API_KEY` | Live station board & GPS telemetry (falls back to `trains.json` if unset) | — |
-| `RAILRADAR_CACHE_TTL` | Live board cache lifetime in seconds | `1800` |
-| `RAILRADAR_POSITION_CACHE_TTL` | Live train position cache lifetime in seconds | `300` |
-| `RAILRADAR_MAX_TRACKED_TRAINS` | Max prioritized trains polled per position cycle | `10` |
-| AI API Key & Model | Enables AI Operations Chat and Smart Recommendations | — |
+**Optional `backend/.env` variables:**
+- `DATABASE_URL` — SQLAlchemy connection string (defaults to local SQLite `backend/trainvision.db`)
+- `RAILRADAR_API_KEY` / `RAILRADAR_BASE_URL` / `RAILRADAR_HOURS_AHEAD` — Enables live RailRadar boards and GPS tracking (falls back to `trains.json` when unset)
+- `RAILRADAR_CACHE_TTL` / `RAILRADAR_POSITION_CACHE_TTL` / `RAILRADAR_MAX_TRACKED_TRAINS` — Cache TTLs (defaults `1800s` / `300s`) and max tracked trains (default `10`)
+- `GEMINI_API_KEY` / `GEMINI_MODEL` — Enables AI Operations Chat and Recommendations (defaults to `gemini-flash-latest`)
 
-### 2. Start the Frontend (Next.js)
+### 2. Run the Frontend
 ```bash
 cd frontend
 npm install
-# Configure frontend/.env from frontend/.env.example
 npm run dev
 ```
-> **Windows PowerShell:** If `npm.ps1` is blocked by execution policy, run `npm.cmd run dev`.
+> **Windows PowerShell:** Use `npm.cmd run dev` if script execution policy blocks `npm.ps1`.
 
-**Key `frontend/.env` variables** (see `frontend/.env.example`):
-| Variable | Purpose |
-|---|---|
-| `NEXT_PUBLIC_API_URL` | Backend REST base URL (default `http://127.0.0.1:8000`) |
-| `NEXT_PUBLIC_WS_URL` | Backend WebSocket base URL (default `ws://127.0.0.1:8000`) |
-| `AUTH_SECRET` | Secret for signing HTTP-only session & OTP challenge cookies |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 credentials |
-| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | Resend Email OTP delivery (`onboarding@resend.dev` sends only to your Resend account email until a custom domain is verified) |
+**`frontend/.env` variables:**
+- `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_WS_URL` — Backend URLs (default `http://127.0.0.1:8000` and `ws://127.0.0.1:8000`)
+- `AUTH_SECRET` — Secret key (`>= 16` chars) for HMAC cookie signing
+- `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` — Google OAuth 2.0 credentials
+- `RESEND_API_KEY` / `RESEND_FROM_EMAIL` — Resend credentials for Email OTP login
 
-Open `http://127.0.0.1:3000` (or `http://localhost:3000`) in your browser.
+Open **`http://127.0.0.1:3000`** in your browser. Interactive backend API documentation is also available at **`http://127.0.0.1:8000/docs`** once the server is running.
 
 ---
 
-## 7. Verification & Testing
+## Verification & Tests
 
-Run the backend test suite from the repository root:
 ```bash
+# Backend unit tests (optimizers, blocked platforms, analytics, simulation, AI helpers)
 python -m unittest backend/tests/test_features.py -v
-```
 
-Run frontend type-checking and linting:
-```bash
+# Frontend type check & linter
 cd frontend
 npx tsc --noEmit
 npm run lint
 ```
-
----
-
-## 8. API Reference
-
-| Method | Endpoint | Purpose |
-|---|---|---|
-| `GET` | `/health` | Service health check |
-| `GET` | `/data-source` | Live vs. static fallback status, cache timestamp, last error |
-| `POST` | `/trains/refresh` | Force a fresh RailRadar board pull |
-| `GET` | `/stations` | Configured stations and platform counts |
-| `GET` | `/trains` | Current train visits (cached live or static fallback) |
-| `GET` | `/schedule?algorithm=greedy\|ilp` | Optimized platform schedule + resolved conflicts |
-| `GET` | `/analytics?algorithm=greedy\|ilp` | Greedy vs. ILP benchmark, station & platform utilization |
-| `POST` | `/simulate` | Non-destructive What-If disruption simulation |
-| `GET` | `/overrides` | List active manual controller overrides |
-| `POST` | `/override?algorithm=greedy\|ilp` | Apply a manual platform override `{train_id, station_id, platform}` |
-| `DELETE` | `/override/{train_id}/{station_id}` | Clear a single manual override |
-| `POST` | `/reset?algorithm=greedy\|ilp` | Clear all manual overrides |
-| `GET` | `/log` | Persistent SQLite audit trail (last 200 actions) |
-| `GET` | `/ai/status` | AI service configuration & availability status |
-| `POST` | `/ai/analyze-schedule?algorithm=greedy\|ilp` | AI Operations Q&A over the active schedule |
-| `GET` | `/recommendations?algorithm=greedy\|ilp` | Structured AI platform recommendations (with `recommended_platform`) |
-| `GET` | `/train-positions` | Snapshot of tracked train telemetry |
-| `WS` | `/ws` | Real-time 10-second train position push stream |
